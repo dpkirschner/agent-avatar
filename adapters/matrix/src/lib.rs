@@ -54,14 +54,14 @@ pub async fn run(cfg: Config) -> Result<(), String> {
 
     let (tx, rx) = mpsc::channel(64);
     tokio::select! {
-        r = heard_loop(avatar.clone(), hs.clone()) => r,
+        r = heard_loop(avatar.clone(), hs.clone(), &cfg.heard_note) => r,
         r = sync_loop(hs, cfg.room.clone(), cfg.agent_user.clone(), tx) => r,
         r = speak_loop(avatar, rx) => r,
     }
 }
 
 /// Carry each utterance from the display server into the room.
-async fn heard_loop(avatar: Arc<Avatar>, hs: Arc<Homeserver>) -> Result<(), String> {
+async fn heard_loop(avatar: Arc<Avatar>, hs: Arc<Homeserver>, note: &str) -> Result<(), String> {
     let mut backoff = Backoff::new();
     loop {
         match avatar.heard().await {
@@ -80,7 +80,7 @@ async fn heard_loop(avatar: Arc<Avatar>, hs: Arc<Homeserver>) -> Result<(), Stri
                     };
                     for ev in parser.feed(&chunk) {
                         if ev.event == "heard" {
-                            deliver(&avatar, &hs, &ev.data).await?;
+                            deliver(&avatar, &hs, &ev.data, note).await?;
                         }
                     }
                 }
@@ -93,8 +93,8 @@ async fn heard_loop(avatar: Arc<Avatar>, hs: Arc<Homeserver>) -> Result<(), Stri
     }
 }
 
-async fn deliver(avatar: &Avatar, hs: &Homeserver, data: &str) -> Result<(), String> {
-    let text = match serde_json::from_str::<serde_json::Value>(data) {
+async fn deliver(avatar: &Avatar, hs: &Homeserver, data: &str, note: &str) -> Result<(), String> {
+    let mut text = match serde_json::from_str::<serde_json::Value>(data) {
         Ok(v) => v["text"].as_str().unwrap_or_default().trim().to_string(),
         Err(e) => {
             tracing::warn!("heard event isn't JSON: {e}");
@@ -103,6 +103,9 @@ async fn deliver(avatar: &Avatar, hs: &Homeserver, data: &str) -> Result<(), Str
     };
     if text.is_empty() {
         return Ok(());
+    }
+    if !note.is_empty() {
+        text = format!("{text}\n\n{note}");
     }
     match hs.send_text(&text).await {
         Ok(()) => Ok(()),
