@@ -181,7 +181,8 @@ A second binary, `agent-avatar-matrix`. It logs in to a homeserver as
 its own user (the tablet's identity) and shares a room with the agent.
 
 - **Speech in.** Each `heard` utterance is sent to the room as an
-  `m.text` message.
+  `m.text` message, with a note under it (`HEARD_NOTE`) telling the
+  agent it was spoken and may contain sound-alike errors.
 - **Replies out.** It long-polls `/sync`, filtered to the room, and
   speaks the agent's `m.text` and `m.notice` messages. A message
   without the MSC4357 live mark (`org.matrix.msc4357.live`) is final
@@ -225,6 +226,7 @@ Configuration (environment, read once at startup):
 | `MATRIX_TOKEN_FILE` | 0600 file holding that user's access token (required; no plain-env form). |
 | `MATRIX_ROOM` | Room id, `!id:server` (not an alias). |
 | `MATRIX_AGENT_USER` | The agent's user: only its messages are spoken. |
+| `HEARD_NOTE` | The note under each utterance. Default: a built-in one (`config.rs`); set it empty for none. |
 | `RUST_LOG` | Log filter, default `info`. |
 
 Source: `config.rs` (environment), `sync.rs` (the `/sync` response to
