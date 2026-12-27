@@ -8,14 +8,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 /// One screen an agent may show: a name it puts in a `screen` card, a
-/// title for the page, the URL the page frames, and the query params
-/// the agent may add to it.
+/// title for the page, the URL the page frames, the query params the
+/// agent may add to it, and which of those it must send.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Screen {
     pub name: String,
     pub title: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, ParamRule>,
 }
@@ -120,7 +122,7 @@ struct ScreensFile {
 /// Names are lowercase `[a-z0-9_-]`, 1-40 characters, unique. URLs are
 /// absolute `http://` or `https://`. Titles are non-empty. Param names
 /// follow the screen-name rule; a value list is non-empty, each value
-/// 1-40 characters.
+/// 1-40 characters. A `required` name is one of the screen's params.
 pub fn parse_screens(text: &str) -> Result<Vec<Screen>, String> {
     let file: ScreensFile = toml::from_str(text).map_err(|e| e.to_string())?;
     let mut seen = HashSet::new();
@@ -142,6 +144,14 @@ pub fn parse_screens(text: &str) -> Result<Vec<Screen>, String> {
                 "screen {:?}: url must start with https:// or http://",
                 s.name
             ));
+        }
+        for key in &s.required {
+            if !s.params.contains_key(key) {
+                return Err(format!(
+                    "screen {:?}: required {key:?} is not one of its params",
+                    s.name
+                ));
+            }
         }
         for (key, rule) in &s.params {
             if !valid_name(key) {
@@ -274,6 +284,19 @@ mod tests {
         assert!(parse_screens(&format!("{base}[screen.params]\nx = \"float\"\n")).is_err());
         assert!(parse_screens(&format!("{base}[screen.params]\nx = []\n")).is_err());
         assert!(parse_screens(&format!("{base}[screen.params]\nBad = [\"a\"]\n")).is_err());
+    }
+
+    #[test]
+    fn required_names_must_be_params() {
+        let screens = parse_screens(include_str!("../../examples/screens.toml")).unwrap();
+        assert!(screens[1].required.is_empty());
+        assert_eq!(screens[2].required, ["metric"]);
+        let base = "[[screen]]\nname = \"a\"\ntitle = \"A\"\nurl = \"https://a.example/\"\n";
+        let e = parse_screens(&format!(
+            "{base}required = [\"metrc\"]\n[screen.params]\nmetric = \"word\"\n"
+        ))
+        .unwrap_err();
+        assert!(e.contains("metrc"), "{e}");
     }
 
     #[test]

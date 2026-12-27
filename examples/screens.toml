@@ -8,6 +8,8 @@
 #   "span"           a date or month, or a..b of those (2026-09..2026-10)
 #   "word"           1-40 letters, digits, spaces and - _ & ' .
 #   "int"            a whole number
+# `required` (above [screen.params]) lists params the agent must send,
+# for a page that can't draw without them.
 # The server checks each value on its own and builds the query string;
 # rules between params (one only with another) are the page's to check.
 
@@ -30,6 +32,7 @@ day = "date"
 name = "chart"
 title = "Chart"
 url = "https://charts.example.com/embed/chart"
+required = ["metric"]
 
 [screen.params]
 metric = ["spending", "category", "balance"]

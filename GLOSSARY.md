@@ -36,7 +36,7 @@ have here.
   listed in the screens config, with any params the config allows. The
   agent can't show arbitrary URLs.
 - **Screens config**: the file that lists screens (name, title, URL,
-  allowed params).
+  allowed and required params).
   Yours stays private; `examples/screens.toml` is the synthetic sample.
 - **Say**: an agent asks the avatar to speak a line of text. The page
   plays the audio and the avatar is `talking` while it does.

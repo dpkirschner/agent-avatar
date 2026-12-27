@@ -615,7 +615,8 @@ fn check_chart(c: &ChartCard) -> Result<(), String> {
 }
 
 /// The screen's URL with the agent's params, each checked against the
-/// screen's allow-list, appended as a query string.
+/// screen's allow-list, appended as a query string. A missing required
+/// param is an error that says what it takes, so the agent can retry.
 fn screen_url(s: &Screen, params: &BTreeMap<String, Scalar>) -> Result<String, String> {
     let mut url = s.url.clone();
     for (key, v) in params {
@@ -635,6 +636,13 @@ fn screen_url(s: &Screen, params: &BTreeMap<String, Scalar>) -> Result<String, S
         url.push_str(&encode(key));
         url.push('=');
         url.push_str(&encode(&val));
+    }
+    if let Some(key) = s.required.iter().find(|k| !params.contains_key(*k)) {
+        let takes = match s.params.get(key) {
+            Some(ParamRule::OneOf(allowed)) => format!(" (one of: {})", allowed.join(", ")),
+            _ => String::new(),
+        };
+        return Err(format!("screen {:?} needs param {key:?}{takes}", s.name));
     }
     Ok(url)
 }
@@ -870,6 +878,24 @@ mod tests {
             card(json!({"type": "screen", "name": "status", "url": "https://evil.example/"}))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn screen_card_without_a_required_param_says_what_it_takes() {
+        for c in [
+            json!({"type": "screen", "name": "chart"}),
+            json!({"type": "screen", "name": "chart", "params": {"range": "3m"}}),
+        ] {
+            let e = card(c).unwrap_err();
+            assert!(
+                e.contains(
+                    r#"screen "chart" needs param "metric" (one of: spending, category, balance)"#
+                ),
+                "{e}"
+            );
+        }
+        // Params that aren't required stay optional.
+        assert!(card(json!({"type": "screen", "name": "weather"})).is_ok());
     }
 
     #[test]

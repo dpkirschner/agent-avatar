@@ -237,15 +237,17 @@ and display-server calls), `lib.rs` (the three loops).
 ## Screens config
 
 A TOML file listing the screens an agent may show (name, title, URL,
-and optional `[screen.params]`); see `examples/screens.toml`. Agents
+and optional `required` and `[screen.params]`); see `examples/screens.toml`. Agents
 pick screens by name only, so a compromised or confused agent can't
 point the display at an arbitrary URL. A param is either a list of
 allowed values or a kind: `"date"` (a real `YYYY-MM-DD`), `"month"`
 (`YYYY-MM`), `"date_or_month"`, `"span"` (a date or month, or `a..b` of
 those), `"word"` (1-40 letters, digits, spaces and `- _ & ' .`) or
 `"int"`. The server checks each of the agent's values on its own (an
-unknown param or a bad value is a `400`) and appends them as a query
-string; rules between params are the framed page's to check, so an embeddable
+unknown param or a bad value is a `422`) and appends them as a query
+string. `required = ["metric"]` names params the agent must send, for a
+page that can't draw without them; leaving one out is a `422` that lists
+the allowed values. Rules between params are the framed page's to check, so an embeddable
 chart view can take `metric`, `range` or `highlight` without the agent
 ever writing a URL. The pages it lists must allow being framed by the avatar's origin
 (`frame-ancestors`).
