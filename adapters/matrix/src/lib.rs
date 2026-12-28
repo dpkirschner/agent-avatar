@@ -163,10 +163,14 @@ async fn sync_loop(
 }
 
 /// Say the agent's replies as they become safe to say; follow its
-/// typing on the avatar.
+/// typing on the avatar, and its tool progress as the activity label.
 async fn speak_loop(avatar: Arc<Avatar>, mut rx: mpsc::Receiver<Incoming>) -> Result<(), String> {
     let mut replies = Replies::new();
     let mut typing = false;
+    // The label last sent, so a clear goes out only once. Every message
+    // with progress sends its label again, which keeps it from expiring
+    // during a long tool run.
+    let mut activity: Option<String> = None;
     loop {
         let due = replies.next_due();
         let wait = async {
@@ -181,9 +185,13 @@ async fn speak_loop(avatar: Arc<Avatar>, mut rx: mpsc::Receiver<Incoming>) -> Re
                 let now = Instant::now();
                 let lines = match item {
                     Incoming::Message { event_id, body, live } => {
+                        follow_activity(&avatar, &mut activity, &body).await?;
                         replies.message(&event_id, &body, live, now)
                     }
-                    Incoming::Edit { target, body, live } => replies.edit(&target, &body, live, now),
+                    Incoming::Edit { target, body, live } => {
+                        follow_activity(&avatar, &mut activity, &body).await?;
+                        replies.edit(&target, &body, live, now)
+                    }
                     Incoming::Typing(t) => {
                         let state = match (typing, t) {
                             (false, true) => Some("thinking"),
@@ -191,23 +199,45 @@ async fn speak_loop(avatar: Arc<Avatar>, mut rx: mpsc::Receiver<Incoming>) -> Re
                             _ => None,
                         };
                         typing = t;
+                        if state == Some("idle") {
+                            activity = None; // the server clears it on idle
+                        }
                         if let Some(s) = state {
                             report(avatar.avatar(s).await)?;
                         }
                         Vec::new()
                     }
                 };
+                if !lines.is_empty() {
+                    activity = None; // a say clears it on the server
+                }
                 for line in lines {
                     report(avatar.say(&line).await)?;
                 }
             }
             () = wait => {
                 for line in replies.take_due(Instant::now()) {
+                    activity = None;
                     report(avatar.say(&line).await)?;
                 }
             }
         }
     }
+}
+
+/// Show the activity a message's progress block names, or clear the
+/// label once the answer has replaced it.
+async fn follow_activity(
+    avatar: &Avatar,
+    sent: &mut Option<String>,
+    body: &str,
+) -> Result<(), String> {
+    let now = replies::activity(body);
+    if now.is_none() && sent.is_none() {
+        return Ok(());
+    }
+    *sent = now;
+    report(avatar.activity(sent.as_deref()).await)
 }
 
 /// A display-server call's result: fatal stops the adapter, anything

@@ -119,6 +119,9 @@ face.mount($('#avatar'));
 // What the server says the avatar is doing; local speech and listening
 // take precedence while they last.
 let serverState = 'idle';
+// What the agent says it is doing ("Checking calendar"), shown in place
+// of "Thinking" while it thinks. Never spoken; the server clears it.
+let activity = null;
 let speaking = false;
 let listening = false;
 // Starts up so a page load doesn't flash "Offline"; connect() gives the
@@ -138,7 +141,8 @@ function render() {
   // The mic lights for this page's own recording only, not for a
   // `listening` the agent set.
   app.classList.toggle('rec', listening);
-  $('#agent-state').textContent = linkUp ? (STATE_WORDS[s] ?? s) : STATE_WORDS.offline;
+  const word = s === 'thinking' && activity ? activity + '…' : (STATE_WORDS[s] ?? s);
+  $('#agent-state').textContent = linkUp ? word : STATE_WORDS.offline;
   app.classList.toggle('down', !linkUp);
 }
 
@@ -707,6 +711,7 @@ function connect() {
     stir(); renderDisplay(d);
   });
   on('avatar', (d) => { dbg('avatar', { state: d.state }); stir(); serverState = d.state; render(); });
+  on('activity', (d) => { dbg('activity', { label: d.label }); activity = d.label || null; render(); });
   on('say', (d) => { dbg('say', { text: short(d.text || ''), audio: !!d.audio }); stir(); enqueue(d); });
 }
 connect();
