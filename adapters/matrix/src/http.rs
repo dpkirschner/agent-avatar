@@ -193,6 +193,14 @@ impl Avatar {
             .map(|_| ())
     }
 
+    /// Set (`Some`) or clear (`None`) the activity label (`POST /activity`).
+    pub async fn activity(&self, label: Option<&str>) -> Result<(), Error> {
+        let req = self.http.post(join(&self.base, &["activity"]));
+        call("activity", self.auth(req).json(&json!({"label": label})))
+            .await
+            .map(|_| ())
+    }
+
     /// Open the `/heard/events` stream.
     pub async fn heard(&self) -> Result<Response, Error> {
         let req = self.http.get(join(&self.base, &["heard", "events"]));

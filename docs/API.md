@@ -27,7 +27,7 @@ setup).
 | GET    | `/healthz` | `200 ok` |
 | GET    | `/version` | `{"version": "v2026.11.0"}` (the release tag, or the crate version in a dev build) |
 | GET    | `/status`  | `{"pages": 1, "page_seen_secs": 0, "adapters": 1}`: pages and adapters (`/heard/events` listeners) connected now, and seconds since a page was last connected (0 while one is; seconds since the server started if none has been). For monitoring. |
-| GET    | `/state`   | `{"preset", "content", "status", "avatar", "last_say"}`: the whole display (as in the `display` event), the avatar state, and the last line said or `null` |
+| GET    | `/state`   | `{"preset", "content", "status", "avatar", "activity", "last_say"}`: the whole display (as in the `display` event), the avatar state, the activity label or `null`, and the last line said or `null` |
 | GET    | `/screens` | `[{"name": "weather", "title": "Weather", "params": {"range": ["today", "7d"], "day": "date"}}]`: names, titles and allowed params, never URLs. A param is a list of allowed values or a kind: `date`, `month`, `date_or_month`, `span`, `word`, `int` (ARCHITECTURE "Screens config") |
 
 ## Commands (agent → server, token)
@@ -36,6 +36,20 @@ setup).
 |--------|------------|------|--------|
 | POST   | `/display` | `{"preset", "avatar", "content", "status"}`, all optional | Change what the page shows. Returns the whole state, as `/state`. |
 | POST   | `/say`     | `{"text": "Done, three new mail."}` | Speak a line (trimmed, 1–2000 characters, else `400`). Returns `{"id", "text", "audio"}`. The page shows `talking` while it plays; the avatar state becomes `idle`. |
+| POST   | `/activity` | `{"label": "Checking calendar"}` or `{"label": null}` | Set or clear what the agent is doing. Returns the whole state, as `/state`. |
+
+### `POST /activity`
+
+A short label for a slow turn. While the avatar is `thinking`, the
+page shows it in place of the word "Thinking" in the status line. It
+is never spoken. The label is plain text, one line, trimmed, 1–60
+characters; anything else answers `422` and changes nothing.
+
+The label clears on its own: on a `say`, when the avatar state becomes
+`idle`, and 60 seconds after it was last set, so an agent that dies
+mid-turn can't leave one stuck. Set it again (the same label is fine)
+to keep it past a minute. Setting the label doesn't change the avatar
+state; send `{"avatar": "thinking"}` for that.
 
 ### `POST /display`
 
@@ -106,7 +120,7 @@ connection, the agent's state and the clock itself.
 ## Events (server → page)
 
 `GET /events` is a Server-Sent Events stream. On connect the server
-sends the current display and avatar state (with `retry: 2000`, so a
+sends the current display, avatar state and activity (with `retry: 2000`, so a
 dropped stream comes back in two seconds), then one event per change.
 A `say` is never replayed, so a reconnect doesn't repeat a line.
 
@@ -117,12 +131,16 @@ data: {"preset":"focus","content":[{"type":"screen","name":"weather","params":{"
 event: avatar
 data: {"state":"thinking"}
 
+event: activity
+data: {"label":"Checking calendar"}
+
 event: say
 data: {"id":3,"text":"Done, three new mail.","audio":null}
 ```
 
 `display` always carries the whole display. A `/display` call that only
-sets `avatar` sends just an `avatar` event.
+sets `avatar` sends just an `avatar` event. `activity` carries the
+label, or `null` when it clears.
 
 `audio` is the URL of rendered speech when the server has a speech
 engine; `null` means the page speaks the text with the browser's

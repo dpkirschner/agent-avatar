@@ -11,7 +11,8 @@
 //!   it was replaced, and nothing more is said until the final.
 //! - The final says what of it hasn't been said: the text after the
 //!   longest sentence-aligned prefix it shares with what was said.
-//! - Tool progress ("Working" plus backticked tool lines) is never said.
+//! - Tool progress ("Working" plus backticked tool lines) is never said;
+//!   [`activity`] turns it into a label the page shows instead.
 //! - A live draft with no edit for [`STUCK`] is taken as final.
 //! - An edit after the final that only extends it says the new tail; any
 //!   other late edit is dropped, since the words are already out.
@@ -240,8 +241,14 @@ pub fn prepare(body: &str) -> String {
 /// Whatever follows is the answer. A body that doesn't open that way is
 /// returned whole.
 fn strip_progress(body: &str) -> &str {
+    split_progress(body).map_or(body, |(_, rest)| rest)
+}
+
+/// A leading progress block's tool lines (inside the backticks) and the
+/// rest of the body, or `None` when the body doesn't open with one.
+fn split_progress(body: &str) -> Option<(Vec<&str>, &str)> {
     let mut at = 0;
-    let mut tools = 0;
+    let mut tools = Vec::new();
     for (n, l) in body.split_inclusive('\n').enumerate() {
         let t = l.trim();
         let ok = match n {
@@ -258,23 +265,80 @@ fn strip_progress(body: &str) -> &str {
                     && t.starts_with('`')
                     && t.ends_with('`')
                     && !t[1..t.len() - 1].contains('`');
-                if !tool && tools > 0 {
+                if !tool && !tools.is_empty() {
                     break; // the answer starts here
                 }
-                tools += usize::from(tool);
+                if tool {
+                    tools.push(&t[1..t.len() - 1]);
+                }
                 tool
             }
         };
         if !ok {
-            return body;
+            return None;
         }
         at += l.len();
     }
-    if tools == 0 {
-        body
+    if tools.is_empty() {
+        None
     } else {
-        &body[at..]
+        Some((tools, &body[at..]))
     }
+}
+
+/// What the agent is doing, from a message's progress block: the newest
+/// tool still running (else the newest tool), as a short label for the
+/// page ("Searching the web"). `None` once the answer has replaced the
+/// progress, or when the body has none.
+pub fn activity(body: &str) -> Option<String> {
+    let (tools, rest) = split_progress(body)?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let parsed: Vec<(&str, &str)> = tools.iter().map(|t| tool_line(t)).collect();
+    let (name, _) = parsed
+        .iter()
+        .rev()
+        .find(|(_, state)| state.eq_ignore_ascii_case("running"))
+        .or(parsed.last())?;
+    label(name)
+}
+
+/// `🛠️ Exec: running` → (`Exec`, `running`): leading emoji and
+/// punctuation dropped, the state after the last colon.
+fn tool_line(t: &str) -> (&str, &str) {
+    let t = t.trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
+    match t.rsplit_once(':') {
+        Some((name, state)) => (name.trim(), state.trim()),
+        None => (t, ""),
+    }
+}
+
+/// A tool's name as plain words. Known tools get a phrase; others show
+/// their own name, underscores as spaces, first letter capitalised.
+fn label(name: &str) -> Option<String> {
+    let key = name.to_ascii_lowercase().replace([' ', '-'], "_");
+    let known = match key.as_str() {
+        "exec" | "bash" | "shell" | "process" => Some("Running a command"),
+        "read" => Some("Reading a file"),
+        "write" | "edit" | "apply_patch" => Some("Editing a file"),
+        "web_search" | "search" => Some("Searching the web"),
+        "web_fetch" | "fetch" => Some("Reading a web page"),
+        "browser" => Some("Using the browser"),
+        "memory_search" | "memory_get" | "memory" => Some("Checking memory"),
+        "calendar" => Some("Checking calendar"),
+        "mail" | "email" | "gmail" => Some("Checking mail"),
+        _ => None,
+    };
+    if let Some(k) = known {
+        return Some(k.to_string());
+    }
+    let words = name.replace('_', " ");
+    let words = words.trim();
+    let mut cs = words.chars();
+    let first = cs.next()?;
+    let out: String = first.to_uppercase().chain(cs).collect();
+    Some(out.chars().take(60).collect())
 }
 
 #[cfg(test)]
@@ -286,6 +350,20 @@ mod tests {
     }
 
     const PROGRESS: &str = "Working\n\n`🛠️ Exec: running`";
+
+    #[test]
+    fn activity_names_the_running_tool_until_the_answer_comes() {
+        assert_eq!(activity(PROGRESS).as_deref(), Some("Running a command"));
+        let two = "Working\n\n`🛠️ Read: done`\n\n`🔎 web_search: running`";
+        assert_eq!(activity(two).as_deref(), Some("Searching the web"));
+        let done = "Working\n\n`🛠️ Exec: running`\n`📅 calendar_list: done`";
+        assert_eq!(activity(done).as_deref(), Some("Running a command"));
+        let all_done = "Working\n\n`🛠️ Exec: done`\n`📅 calendar_list: done`";
+        assert_eq!(activity(all_done).as_deref(), Some("Calendar list"));
+        assert_eq!(activity(&format!("{PROGRESS}\nYou have two")), None);
+        assert_eq!(activity("You have two new mails."), None);
+        assert_eq!(activity("Working\n\n`🛠️`"), None);
+    }
 
     #[test]
     fn progress_then_answer_then_final() {

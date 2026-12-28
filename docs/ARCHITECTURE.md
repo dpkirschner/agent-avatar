@@ -196,7 +196,13 @@ its own user (the tablet's identity) and shares a room with the agent.
   - The final speaks what of it wasn't said: the text after the longest
     sentence-aligned prefix it shares with what was.
   - A leading tool-progress block (a short label such as "Working", a
-    blank line, then backticked tool lines) is never spoken.
+    blank line, then backticked tool lines) is never spoken. It sets
+    the activity label instead (`POST /activity`): the newest tool still
+    running, else the newest tool. Known tools get a phrase (`Exec` →
+    "Running a command", `web_search` → "Searching the web"); others
+    show their own name. Each progress edit sends the label again,
+    which keeps it from expiring; the label clears once the answer
+    replaces the progress, and the server clears it on the `say`.
   - A live draft with no edit for 30 s is taken as final.
   - An edit after the final that only adds to it is spoken as the new
     tail; any other late edit is dropped. Markdown, code blocks and
