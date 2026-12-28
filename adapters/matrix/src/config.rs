@@ -21,9 +21,16 @@ pub struct Config {
     pub agent_user: String,
     /// Access token for `user`.
     pub matrix_token: String,
+    /// Added under each utterance, so the agent allows for misheard
+    /// words. Empty: none.
+    pub heard_note: String,
 }
 
 pub const DEFAULT_AVATAR_URL: &str = "http://127.0.0.1:8075";
+
+pub const DEFAULT_HEARD_NOTE: &str = "(Spoken; the transcription may have \
+sound-alike errors. Read it in light of our conversation and what's on the \
+display. If the meaning is still unclear, ask before acting.)";
 
 impl Config {
     /// Read the configuration from the process environment.
@@ -58,6 +65,10 @@ impl Config {
             room: need("MATRIX_ROOM")?,
             agent_user: need("MATRIX_AGENT_USER")?,
             matrix_token,
+            heard_note: var("HEARD_NOTE")
+                .unwrap_or_else(|| DEFAULT_HEARD_NOTE.to_string())
+                .trim()
+                .to_string(),
         };
         for (k, v) in [
             ("AVATAR_URL", &cfg.avatar_url),
@@ -125,6 +136,16 @@ mod tests {
         assert_eq!(cfg.avatar_url, DEFAULT_AVATAR_URL);
         assert_eq!(cfg.avatar_token, None);
         assert_eq!(cfg.matrix_token, "secret-from-/secrets/matrix");
+    }
+
+    #[test]
+    fn heard_note_defaults_and_can_be_turned_off() {
+        let mut env = base();
+        assert_eq!(load(&env).unwrap().heard_note, DEFAULT_HEARD_NOTE);
+        env.insert("HEARD_NOTE", " Dictated. ");
+        assert_eq!(load(&env).unwrap().heard_note, "Dictated.");
+        env.insert("HEARD_NOTE", "");
+        assert_eq!(load(&env).unwrap().heard_note, "");
     }
 
     #[test]

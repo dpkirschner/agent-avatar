@@ -199,6 +199,7 @@ fn config(homeserver: String, avatar_url: String) -> Config {
         room: ROOM.into(),
         agent_user: AGENT.into(),
         matrix_token: "matrix-test-token".into(),
+        heard_note: "(Spoken.)".into(),
     }
 }
 
@@ -220,7 +221,7 @@ async fn speech_goes_in_and_a_streamed_reply_comes_out_by_sentence() {
     adapter.abort();
 
     let seen = seen.lock().unwrap();
-    assert_eq!(seen.sent, vec!["what's new"]);
+    assert_eq!(seen.sent, vec!["what's new\n\n(Spoken.)"]);
     assert_eq!(seen.said, vec!["Two new mail.", "The first is from Sam."]);
     assert_eq!(seen.avatars, vec!["thinking"]);
 }
