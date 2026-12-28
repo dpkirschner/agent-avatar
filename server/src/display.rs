@@ -889,7 +889,7 @@ mod tests {
             let e = card(c).unwrap_err();
             assert!(
                 e.contains(
-                    r#"screen "chart" needs param "metric" (one of: spending, category, balance)"#
+                    r#"screen "chart" needs param "metric" (one of: spending, in, category, categories, net_worth, cash, invested, credit, loans)"#
                 ),
                 "{e}"
             );
