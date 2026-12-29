@@ -324,6 +324,8 @@ async fn get_state(State(st): State<Shared>) -> Json<StateBody> {
 struct ScreenInfo<'a> {
     name: &'a str,
     title: &'a str,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    required: &'a [String],
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     params: &'a BTreeMap<String, ParamRule>,
 }
@@ -337,6 +339,7 @@ async fn get_screens(State(st): State<Shared>) -> Response {
         .map(|s| ScreenInfo {
             name: &s.name,
             title: &s.title,
+            required: &s.required,
             params: &s.params,
         })
         .collect();
@@ -954,6 +957,8 @@ mod tests {
         );
         assert!(body.contains(r#""from":"date_or_month""#), "{body}");
         assert!(body.contains(r#""highlight":"span""#), "{body}");
+        assert_eq!(body.matches(r#""required":["metric"]"#).count(), 1);
+        assert_eq!(body.matches("required").count(), 1, "{body}");
     }
 
     #[tokio::test]
