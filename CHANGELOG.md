@@ -5,6 +5,20 @@ from 0 each month). Each section is drafted from commit subjects by
 git-cliff (`cliff.toml`) through `scripts/release.py`; big releases open
 with a short summary. See `docs/RELEASING.md`.
 
+## v2026.12.1 (2026-12-28)
+
+### Fixes
+
+- server: `required = ["metric"]` on a screen in the screens config names
+  params the agent must send. A card without one is refused with a `422`
+  that lists the allowed values, instead of framing a chart that can't
+  draw. Older releases reject the key and won't start: install first,
+  then add it, and remove it before rolling back. (ho-lqh) ([83043e5](https://github.com/dpkirschner/agent-avatar/commit/83043e5))
+
+### Docs
+
+- examples: Chart screen lists outflow's real metrics and period (ho-9el) ([5fcd9dc](https://github.com/dpkirschner/agent-avatar/commit/5fcd9dc))
+
 ## v2026.12.0 (2026-12-28)
 
 On a slow turn the page now says what the agent is doing ("Running a
