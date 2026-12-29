@@ -52,6 +52,11 @@ have here.
   MSC4357's `org.matrix.msc4357.live` key; the edit without the key is
   the final text. Its complete sentences are spoken as they arrive.
 - **Tool progress**: the "Working" label and backticked tool lines an
-  agent shows in a draft before its answer; never spoken.
+  agent shows in a draft before its answer; never spoken. The Matrix
+  adapter turns it into the activity.
+- **Activity**: a short label for what the agent is doing on a slow
+  turn ("Checking calendar"), set with `POST /activity`. The page shows
+  it in place of "Thinking"; it is never spoken and clears on a `say`,
+  on `idle`, or after a minute without being set again.
 - **Event**: one message from the display server to the page over SSE
-  (`display`, `say`), or to an adapter (`heard`).
+  (`display`, `avatar`, `activity`, `say`), or to an adapter (`heard`).

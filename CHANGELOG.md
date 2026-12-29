@@ -5,6 +5,19 @@ from 0 each month). Each section is drafted from commit subjects by
 git-cliff (`cliff.toml`) through `scripts/release.py`; big releases open
 with a short summary. See `docs/RELEASING.md`.
 
+## v2026.12.0 (2026-12-28)
+
+On a slow turn the page now says what the agent is doing ("Running a
+command…", "Searching the web…") in place of "Thinking".
+
+### Features
+
+- Activity label: `POST /activity` sets or clears a short label, shown
+  while the avatar thinks and never spoken. It clears on a `say`, on
+  `idle`, or a minute after it was last set. The Matrix adapter fills
+  it from the agent's tool progress. (ho-ru7.15) ([670271b](https://github.com/dpkirschner/agent-avatar/commit/670271b))
+- matrix: Tell the agent that speech is dictated (ho-ru7) ([fcd056b](https://github.com/dpkirschner/agent-avatar/commit/fcd056b))
+
 ## v2026.11.10 (2026-11-15)
 
 A debug log on the page, for when Talk doesn't work and it's unclear

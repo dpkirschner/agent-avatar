@@ -119,6 +119,8 @@ button {
 .status .item svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .status .item.hot { color: var(--warn); }
 .status .item.zero { opacity: .6; }
+/* An activity label can run long; it gives way to the status items. */
+#agent-state { display: inline-block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
 #link { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); flex: none; transition: background .3s; }
 #link.up { background: var(--acc); }
 /* Offline: a pill that reads from across the room, a sleeping face

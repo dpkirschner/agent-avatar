@@ -1,6 +1,7 @@
 //! The adapter against a fake homeserver and a fake display server
 //! (synthetic data): speech goes into the room, the agent's streamed
-//! reply comes back sentence by sentence without its tool progress,
+//! reply comes back sentence by sentence, its tool progress shown as
+//! the activity label instead of said,
 //! history and other senders are ignored.
 
 use agent_avatar_matrix::config::Config;
@@ -27,6 +28,7 @@ struct Seen {
     sent: Vec<String>,
     said: Vec<String>,
     avatars: Vec<String>,
+    activities: Vec<Option<String>>,
 }
 
 type Shared = Arc<Mutex<Seen>>;
@@ -183,8 +185,17 @@ fn display(seen: Shared) -> Router {
             .push(b["avatar"].as_str().unwrap().to_string());
         StatusCode::OK
     };
+    let activity = |State(s): State<Shared>, h: HeaderMap, Json(b): Json<Value>| async move {
+        assert!(authed(&h));
+        s.lock()
+            .unwrap()
+            .activities
+            .push(b["label"].as_str().map(String::from));
+        StatusCode::OK
+    };
     Router::new()
         .route("/heard/events", get(heard))
+        .route("/activity", post(activity))
         .route("/say", post(say))
         .route("/display", post(display))
         .with_state(seen)
@@ -224,6 +235,11 @@ async fn speech_goes_in_and_a_streamed_reply_comes_out_by_sentence() {
     assert_eq!(seen.sent, vec!["what's new\n\n(Spoken.)"]);
     assert_eq!(seen.said, vec!["Two new mail.", "The first is from Sam."]);
     assert_eq!(seen.avatars, vec!["thinking"]);
+    // Shown while the tool runs, cleared once the answer replaces it.
+    assert_eq!(
+        seen.activities,
+        vec![Some("Running a command".into()), None]
+    );
 }
 
 #[tokio::test]

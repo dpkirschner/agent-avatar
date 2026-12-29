@@ -2,7 +2,8 @@
 //! heard, and the kiosk page itself.
 //!
 //! State is small and in memory: the display (preset, cards, status
-//! lines), the avatar state and the last line said. Every change goes to
+//! lines), the avatar state, the agent's activity label and the last
+//! line said. Every change goes to
 //! all connected pages as an SSE event; a page that connects first gets
 //! the current display and avatar state, so a reload or a reconnect
 //! shows the right thing.
@@ -32,6 +33,11 @@ use tokio_stream::{Stream, StreamExt};
 pub const MAX_SAY_CHARS: usize = 2000;
 /// Longest utterance `heard` accepts, in characters.
 pub const MAX_HEARD_CHARS: usize = 1000;
+/// Longest activity label, in characters.
+pub const MAX_ACTIVITY_CHARS: usize = 60;
+/// How long an activity label lasts unless it is set again, so an agent
+/// that dies mid-turn can't leave one stuck.
+pub const ACTIVITY_TTL: Duration = Duration::from_secs(60);
 /// How soon a page's EventSource reconnects after a drop.
 const SSE_RETRY: Duration = Duration::from_secs(2);
 
@@ -56,6 +62,7 @@ pub struct Heard {
 enum PageEvent {
     Display(Display),
     Avatar(Avatar),
+    Activity(Option<String>),
     Say(Said),
 }
 
@@ -64,6 +71,10 @@ impl PageEvent {
         let (name, data) = match self {
             PageEvent::Display(d) => ("display", serde_json::to_string(d)),
             PageEvent::Avatar(a) => ("avatar", serde_json::to_string(&AvatarBody { state: *a })),
+            PageEvent::Activity(l) => (
+                "activity",
+                serde_json::to_string(&ActivityBody { label: l.clone() }),
+            ),
             PageEvent::Say(s) => ("say", serde_json::to_string(s)),
         };
         Event::default()
@@ -76,6 +87,11 @@ impl PageEvent {
 struct Current {
     display: Display,
     avatar: Avatar,
+    /// What the agent is doing, shown while it thinks; never spoken.
+    activity: Option<String>,
+    /// Bumped on every set or clear, so an expiry timer only clears
+    /// the label it was started for.
+    activity_gen: u64,
     last_say: Option<Said>,
     next_say_id: u64,
 }
@@ -105,6 +121,8 @@ impl AppState {
             current: Mutex::new(Current {
                 display: Display::default(),
                 avatar: Avatar::Idle,
+                activity: None,
+                activity_gen: 0,
                 last_say: None,
                 next_say_id: 1,
             }),
@@ -123,13 +141,40 @@ impl AppState {
         let _ = self.page_tx.send(ev);
     }
 
-    /// Set the avatar state and tell the pages, if it changed.
+    /// Set the avatar state and tell the pages, if it changed. Going
+    /// idle ends the turn, so it clears the activity.
     fn set_avatar(&self, cur: &mut Current, state: Avatar) {
         if cur.avatar != state {
             cur.avatar = state;
             self.emit(PageEvent::Avatar(state));
         }
+        if state == Avatar::Idle {
+            self.set_activity(cur, None);
+        }
     }
+
+    /// Set or clear the activity label and tell the pages, if it
+    /// changed. Returns the new generation, for the expiry timer.
+    fn set_activity(&self, cur: &mut Current, label: Option<String>) -> u64 {
+        cur.activity_gen += 1;
+        if cur.activity != label {
+            cur.activity = label.clone();
+            self.emit(PageEvent::Activity(label));
+        }
+        cur.activity_gen
+    }
+}
+
+/// Clear the activity after [`ACTIVITY_TTL`] unless it was set or
+/// cleared again in the meantime.
+fn expire_activity(st: Shared, gen: u64) {
+    tokio::spawn(async move {
+        tokio::time::sleep(ACTIVITY_TTL).await;
+        let mut cur = st.lock();
+        if cur.activity_gen == gen {
+            st.set_activity(&mut cur, None);
+        }
+    });
 }
 
 type Shared = Arc<AppState>;
@@ -156,6 +201,7 @@ fn commands(state: Shared) -> Router<Shared> {
     Router::new()
         .route("/display", post(post_display))
         .route("/say", post(say))
+        .route("/activity", post(post_activity))
         .route("/heard", post(heard))
         .route("/heard/events", get(heard_events))
         .route_layer(middleware::from_fn_with_state(state, require_token))
@@ -250,12 +296,14 @@ async fn version() -> Json<serde_json::Value> {
     }))
 }
 
-/// The whole display, the avatar state and the last line said.
+/// The whole display, the avatar state, the activity and the last line
+/// said.
 #[derive(Serialize)]
 struct StateBody {
     #[serde(flatten)]
     display: Display,
     avatar: Avatar,
+    activity: Option<String>,
     last_say: Option<Said>,
 }
 
@@ -263,6 +311,7 @@ fn state_body(cur: &Current) -> StateBody {
     StateBody {
         display: cur.display.clone(),
         avatar: cur.avatar,
+        activity: cur.activity.clone(),
         last_say: cur.last_say.clone(),
     }
 }
@@ -328,7 +377,8 @@ impl Drop for PageLeft {
     }
 }
 
-/// The page's event stream: the current display and avatar state first,
+/// The page's event stream: the current display, avatar state and
+/// activity first,
 /// then every change. A `say` is not replayed, so a reconnect never
 /// repeats a line.
 async fn events(State(st): State<Shared>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -340,6 +390,7 @@ async fn events(State(st): State<Shared>) -> Sse<impl Stream<Item = Result<Event
         let first = vec![
             PageEvent::Display(cur.display.clone()).to_sse(),
             PageEvent::Avatar(cur.avatar).to_sse().retry(SSE_RETRY),
+            PageEvent::Activity(cur.activity.clone()).to_sse(),
         ];
         (rx, first)
     };
@@ -407,6 +458,47 @@ async fn post_display(State(st): State<Shared>, Json(b): Json<DisplayPatch>) -> 
 #[derive(Serialize)]
 struct AvatarBody {
     state: Avatar,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivityBody {
+    label: Option<String>,
+}
+
+/// Set (`{"label": "..."}`) or clear (`{"label": null}`) what the agent
+/// is doing. A label lasts [`ACTIVITY_TTL`] unless set again; a `say`
+/// or the avatar going idle clears it sooner. Answers with the whole
+/// state.
+async fn post_activity(State(st): State<Shared>, Json(b): Json<ActivityBody>) -> Response {
+    let label = match b.label.as_deref().map(check_label).transpose() {
+        Ok(l) => l,
+        Err(e) => return err(StatusCode::UNPROCESSABLE_ENTITY, e),
+    };
+    let mut cur = st.lock();
+    let set = label.is_some();
+    let gen = st.set_activity(&mut cur, label);
+    if set {
+        expire_activity(st.clone(), gen);
+    }
+    Json(state_body(&cur)).into_response()
+}
+
+/// An activity label: one line of plain text, trimmed, 1–60 characters.
+fn check_label(l: &str) -> Result<String, String> {
+    let t = l.trim();
+    if t.is_empty() {
+        return Err("label: empty (send null to clear)".into());
+    }
+    if t.chars().count() > MAX_ACTIVITY_CHARS {
+        return Err(format!(
+            "label: longer than {MAX_ACTIVITY_CHARS} characters"
+        ));
+    }
+    if t.chars().any(char::is_control) {
+        return Err("label: must be one line of plain text".into());
+    }
+    Ok(t.to_string())
 }
 
 #[derive(Deserialize)]
@@ -638,6 +730,134 @@ mod tests {
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
+    fn activity_of(ev: PageEvent) -> Option<String> {
+        match ev {
+            PageEvent::Activity(l) => l,
+            other => panic!("expected an activity event, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn activity_is_checked_set_in_state_and_cleared() {
+        let (app, st) = app(None);
+        let mut pages = st.page_tx.subscribe();
+        let (s, body) = send(
+            &app,
+            post_json("/activity", r#"{"label":"  Checking calendar "}"#, None),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(body.contains(r#""activity":"Checking calendar""#), "{body}");
+        assert_eq!(
+            activity_of(pages.recv().await.unwrap()).as_deref(),
+            Some("Checking calendar")
+        );
+        // The same label again sends nothing new.
+        send(
+            &app,
+            post_json("/activity", r#"{"label":"Checking calendar"}"#, None),
+        )
+        .await;
+        assert!(pages.try_recv().is_err());
+
+        let long = format!(r#"{{"label":"{}"}}"#, "x".repeat(61));
+        for bad in [
+            r#"{"label":" "}"#,
+            r#"{"label":"two\nlines"}"#,
+            &long,
+            r#"{"label":1}"#,
+        ] {
+            let (s, _) = send(&app, post_json("/activity", bad, None)).await;
+            assert!(s.is_client_error(), "{bad} answered {s}");
+        }
+        assert!(pages.try_recv().is_err(), "a refused label changes nothing");
+        let (_, state) = get(&app, "/state").await;
+        assert!(
+            state.contains(r#""activity":"Checking calendar""#),
+            "{state}"
+        );
+
+        let (s, _) = send(&app, post_json("/activity", r#"{"label":null}"#, None)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(activity_of(pages.recv().await.unwrap()), None);
+        let (_, state) = get(&app, "/state").await;
+        assert!(state.contains(r#""activity":null"#), "{state}");
+    }
+
+    #[tokio::test]
+    async fn say_and_going_idle_clear_the_activity() {
+        let (app, st) = app(None);
+        for end in [
+            post_json("/say", r#"{"text":"Done."}"#, None),
+            post_json("/display", r#"{"avatar":"idle"}"#, None),
+        ] {
+            send(
+                &app,
+                post_json("/activity", r#"{"label":"Reading mail"}"#, None),
+            )
+            .await;
+            assert!(st.lock().activity.is_some());
+            send(&app, end).await;
+            assert_eq!(st.lock().activity, None);
+        }
+        // Thinking keeps it.
+        send(
+            &app,
+            post_json("/activity", r#"{"label":"Reading mail"}"#, None),
+        )
+        .await;
+        send(
+            &app,
+            post_json("/display", r#"{"avatar":"thinking"}"#, None),
+        )
+        .await;
+        assert!(st.lock().activity.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn activity_expires_unless_set_again() {
+        let (app, st) = app(None);
+        let set = || post_json("/activity", r#"{"label":"Searching the web"}"#, None);
+        send(&app, set()).await;
+        tokio::time::sleep(ACTIVITY_TTL - Duration::from_secs(10)).await;
+        // Set again: the first timer must not clear the refreshed label.
+        send(&app, set()).await;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert!(
+            st.lock().activity.is_some(),
+            "refreshed label survives the first timer"
+        );
+        tokio::time::sleep(ACTIVITY_TTL).await;
+        assert_eq!(st.lock().activity, None, "expired");
+    }
+
+    #[tokio::test]
+    async fn a_reconnecting_page_gets_the_activity() {
+        let (app, _) = app(None);
+        send(
+            &app,
+            post_json("/activity", r#"{"label":"Checking calendar"}"#, None),
+        )
+        .await;
+        let res = app
+            .clone()
+            .oneshot(Request::get("/events").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let mut body = res.into_body();
+        let mut seen = String::new();
+        while !seen.contains("event: activity") {
+            let frame = body.frame().await.unwrap().unwrap();
+            if let Some(d) = frame.data_ref() {
+                seen.push_str(&String::from_utf8_lossy(d));
+            }
+        }
+        assert!(
+            seen.contains(r#"data: {"label":"Checking calendar"}"#),
+            "{seen}"
+        );
+    }
+
     #[tokio::test]
     async fn serves_the_page_assembled_from_its_folders() {
         let (app, _) = app(None);
@@ -693,6 +913,7 @@ mod tests {
         for (path, body, ok) in [
             ("/display", r#"{"avatar":"idle"}"#, StatusCode::OK),
             ("/say", r#"{"text":"hi"}"#, StatusCode::OK),
+            ("/activity", r#"{"label":"Reading"}"#, StatusCode::OK),
             ("/heard", r#"{"text":"hi"}"#, StatusCode::ACCEPTED),
         ] {
             let (s, _) = send(&app, post_json(path, body, None)).await;
@@ -706,7 +927,7 @@ mod tests {
         assert_eq!(s, StatusCode::UNAUTHORIZED);
         // The token is checked before the body is read: a bare POST
         // with no content type or body is 401, not 415.
-        for path in ["/display", "/say", "/heard"] {
+        for path in ["/display", "/say", "/activity", "/heard"] {
             let req = Request::post(path).body(Body::empty()).unwrap();
             let (s, _) = send(&app, req).await;
             assert_eq!(s, StatusCode::UNAUTHORIZED, "{path} bare POST");
